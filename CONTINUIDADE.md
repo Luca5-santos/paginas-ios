@@ -19,3 +19,7 @@ O app acompanha leitura, estante e lembretes. A variante iOS empacota um snapsho
 Abra branch em ambiente macOS autorizado na nuvem. Compare apenas arquivos-fonte selecionados, sem copiar artefatos, certificados, dados ou configurações de conta. Faça inventário de paridade de sincronização, notificações, conta e privacidade antes de trabalhar em assinatura. Valide no simulador e em aparelho quando autorizados; teste permissões e mantenha o estado de leitura separado por conta, se sincronização for portada. O trabalho em web e Android não confirma a variante iOS.
 
 Antes de cada mudança, registre motivo, revisão base, teste, diferenças conhecidas e próxima etapa. Não faça merge, publicação ou execução de pipeline para uma alteração só de documentação.
+
+## Manual da aplicação
+
+[Como usar a aplicação e quais são os limites atuais](docs/MANUAL-DE-USO.md).
