@@ -1,5 +1,5 @@
-const CACHE='paginas-v5';
-const ASSETS=['./','./index.html','./manifest.json','./icon.png'];
+const CACHE='paginas-ios-estante-viva-v1';
+const ASSETS=['./','./index.html','./manifest.json','./icon.png','./estante-viva.css','./reading-calendar.js','./local-reminders.js'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==CACHE).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
