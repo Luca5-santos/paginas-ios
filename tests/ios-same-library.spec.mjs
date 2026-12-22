@@ -40,12 +40,22 @@ window.supabase={createClient:()=>({from:query,auth:{
 }})};
 })();
 `;
-try{
- const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:'America/Sao_Paulo',serviceWorkers:'block'});
- await context.route('**/*',r=>{
+async function checkPhone(width,height,top,bottom){
+ const context=await browser.newContext({
+  viewport:{width,height},isMobile:true,hasTouch:true,
+  userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+  timezoneId:'America/Sao_Paulo',serviceWorkers:'block'});
+ await context.route('**/*',async r=>{
   const u=r.request().url();
   if(!u.startsWith(base+'/'))return r.abort();
   if(u.endsWith('/vendor/supabase-2.49.4.js'))return r.fulfill({body:fixture,contentType:'application/javascript'});
+  // Desktop engines expose zero insets. Exercise the actual stylesheet with a simulated notch.
+  if(bottom&&new URL(u).pathname.endsWith('/caderno.css')){
+   const response=await r.fetch();
+   const body=(await response.text()).replace(/env\(safe-area-inset-(top|bottom)(?:,[^)]*)?\)/g,
+    (_,side)=>(side==='top'?top:bottom)+'px');
+   return r.fulfill({response,body});
+  }
   return r.continue();
  });
  await context.addInitScript(()=>{
@@ -61,7 +71,13 @@ try{
   await p.getByLabel('Senha',{exact:true}).fill('senha-de-teste');
   await p.getByRole('button',{name:'Entrar',exact:true}).click();
  };
- const book=title=>p.locator('#epNookShelf').getByRole('button',{name:title,exact:true});
+ const current=p.locator('#epContinue');
+ const book=title=>current.getByRole('button',{name:'Abrir '+title,exact:true});
+ const heading=p.getByRole('heading',{name:'Caderno de leitura',exact:true});
+ const position=async pages=>{
+  await current.getByText('Página '+pages+' de 200',{exact:true}).waitFor();
+  await current.getByText(Math.round(pages/2)+'%',{exact:true}).waitFor();
+ };
  const cloud=()=>p.evaluate(()=>window.epTest.read());
  await p.evaluate(()=>window.epTest.pause=true);await login('a');
  await p.getByRole('heading',{name:'Sua estante da nuvem',exact:true}).waitFor();
@@ -70,6 +86,27 @@ try{
  await p.waitForFunction(()=>window.epTest.pending.length>0);
  await p.evaluate(()=>{window.epTest.pause=false;window.epTest.release()});
  await book('Exclusivo de A').waitFor();
+ await heading.waitFor();
+ await position(12);
+ const layout=await p.evaluate(()=>{
+  const nav=document.querySelector('#readerApp .nav'),rect=nav.getBoundingClientRect();
+  return {
+   viewport:innerWidth,screenBottom:innerHeight,navBottom:rect.bottom,navTop:rect.top,
+   fixed:getComputedStyle(nav).position,
+   headerTop:document.querySelector('#readerApp .ep-top').getBoundingClientRect().top,
+   mainBottom:document.querySelector('#readerApp>main').getBoundingClientRect().bottom,
+   buttons:[...nav.querySelectorAll('button')].map(el=>el.getBoundingClientRect().toJSON())
+  };
+ });
+ assert.equal(layout.viewport,width);
+ assert.equal(layout.fixed,'fixed');
+ assert.ok(Math.abs(layout.navBottom-layout.screenBottom)<=1);
+ assert.ok(layout.headerTop>=top && layout.mainBottom<=layout.navTop+1);
+ assert.equal(layout.buttons.length,6);
+ for(const b of layout.buttons){
+  assert.ok(b.width>0 && b.height>0 && b.left>=-1 && b.right<=width+1);
+  assert.ok(b.top>=layout.navTop-1 && b.bottom<=layout.screenBottom-bottom+1);
+ }
  assert.equal(await book('Estante antiga não importada').count(),0);
  assert.equal((await cloud()).writes.length,0);
  await p.reload();await book('Exclusivo de A').waitFor();
@@ -87,9 +124,10 @@ try{
  assert.equal(await p.evaluate(()=>localStorage.getItem('entrepaginas_v5')),legacy);
  assert.equal((await cloud()).writes.length,0);
  const progress=async amount=>{
-  await p.getByRole('button',{name:'Registrar leitura',exact:true}).click();
+  await current.getByRole('button',{name:'Registrar leitura',exact:true}).click();
   await p.locator('input[name=q_pages]').fill(String(amount));
-  await p.locator('#progForm').getByRole('button',{name:/Registrar/}).click();
+  await p.locator('#progForm').getByRole('button',{name:'Registrar',exact:true}).click();
+  await position(amount);
  };
  await progress(22);
  await p.waitForFunction(()=>window.epTest.read().rows.b.payload.books[0].readPages===22);
@@ -107,11 +145,15 @@ try{
  assert.equal((await cloud()).rows.b.payload.books[0].readPages,27);
  // A truly new account with no row can view blank only after GET; no sample insert.
  await p.locator('#readerSignOut').click();await login('c');
- await p.getByRole('heading',{name:'Seu cantinho',exact:true}).waitFor();
+ await heading.waitFor();
  assert.equal(await p.locator('#epContinue').getByText('Nenhuma leitura em andamento.',{exact:true}).count(),1);
  assert.equal((await cloud()).writes.length,beforeConflict);
  assert.equal((await cloud()).reads.includes('c'),true);
  assert.deepEqual(errors,[]);
- console.log('PASS '+name+' at 390px: remote-before-edit and no blank/demo upsert, legacy intact, reader A reload/offline, sign-out, B isolation + edits/conflict, C empty stays read-only.');
+ console.log('PASS '+name+' at '+width+'px: remote-before-edit and no blank/demo upsert, legacy intact, reader A reload/offline, sign-out, B isolation + edits/conflict, C empty stays read-only.');
  await context.close();
+}
+try{
+ await checkPhone(320,568,0,0);
+ await checkPhone(390,844,47,34);
 }finally{await browser.close();}

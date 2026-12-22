@@ -79,3 +79,34 @@ jobs:
         with:
           name: paginas-ipa
           path: build/paginas.ipa
+          retention-days: 1
+          if-no-files-found: error
+
+  fixtures:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Testar contas fictícias e áreas seguras em 320 e 390 px
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/ep-browser" --no-save --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/ep-browser/node_modules/.bin/playwright" install --with-deps webkit chromium
+          export EP_PLAYWRIGHT_MODULE="$RUNNER_TEMP/ep-browser/node_modules/playwright/index.mjs"
+          python3 -m http.server 8485 --bind 127.0.0.1 --directory www > "$RUNNER_TEMP/http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8485/ -o /dev/null
+          status=0
+          for browser in webkit chromium; do
+            EP_BROWSER="$browser" node tests/ios-same-library.spec.mjs || status=1
+          done
+          exit "$status"
