@@ -37,3 +37,16 @@ test('falha de agendamento não é tratada como sucesso', async()=>{
  const plugin={getPending:async()=>({notifications:[]}),schedule:async()=>{throw Error('Falha do plugin')}};
  await assert.rejects(reminders.replace(plugin,[{id:1000}],'granted'),/Falha do plugin/);
 });
+
+test('o aviso de risco não depende do lembrete diário e respeita permissão e folga',()=>{
+ const fixture={now:new Date(2026,11,22,17),permission:'granted',
+    enabled:true,protectedDay:false,streakDays:7,dailyEnabled:false,dailyTime:'invalid'};
+ const due=reminders.riskTime(fixture);
+ assert.equal(due.getHours(),20);
+ assert.equal(due.getMinutes(),30);
+ assert.equal(reminders.riskTime({...fixture,permission:'denied'}),null);
+ assert.equal(reminders.riskTime({...fixture,enabled:false}),null);
+ assert.equal(reminders.riskTime({...fixture,protectedDay:true}),null);
+ assert.equal(reminders.riskTime({...fixture,streakDays:0}),null);
+ assert.equal(reminders.riskTime({...fixture,now:new Date(2026,11,22,21)}),null);
+});

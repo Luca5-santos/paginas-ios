@@ -10,7 +10,12 @@
     if (owned.length) await plugin.cancel({notifications:owned.map(({id})=>({id}))});
     if(permission === 'granted' && list.length) await plugin.schedule({notifications:list});
   }
-  const api={reminderId,owns,replace};
+  function riskTime({now,permission,enabled,protectedDay,streakDays}) {
+    if(permission!=='granted'||!enabled||protectedDay||!(streakDays>0))return null;
+    const at=new Date(now);at.setHours(20,30,0,0);
+    return at>now?at:null;
+  }
+  const api={reminderId,owns,replace,riskTime};
   if(typeof module!=='undefined' && module.exports)module.exports=api;
   else scope.localReminders=api;
 })(typeof window==='undefined'?null:window);

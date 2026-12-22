@@ -826,11 +826,12 @@ async function doSyncNative(){
      if(at>now&&fmtDate(at)===fmtDate(d))list.push({id:window.localReminders.reminderId(i,k),title:'Hora de ler 📖',body:reminderMsg(),schedule:{at}});
     }
    }
-   if(data.alerts.streak&&streak()>0&&!dayDone(today())){
-    const at=new Date(now);at.setHours(20,30,0,0);
-    if(at>now)list.push({id:900,title:'Sua sequência está em risco',body:'Uma leitura hoje pode manter a sua sequência.',schedule:{at}});
-   }
   }
+  // Streak alerts are independent of the daily reminder and its time selector.
+  const riskAt=window.localReminders.riskTime({
+   now, permission:nativePermit, enabled:data.alerts.streak, protectedDay:dayDone(today()), streakDays:streak()
+  });
+  if(riskAt)list.push({id:900,title:'Sua sequência está em risco',body:'Uma leitura hoje pode manter a sua sequência.',schedule:{at:riskAt}});
   await window.localReminders.replace(LN,list,nativePermit);
  }catch(_){nativeIssue='Não foi possível atualizar os lembretes neste aparelho. Tente novamente nas configurações.'}
  nativeStatus();
