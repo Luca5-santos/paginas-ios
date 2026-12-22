@@ -18,7 +18,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    # Standard public runner; Intel avoids the previous ARM capacity failure.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
