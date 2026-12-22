@@ -2,6 +2,12 @@ name: Gerar IPA (iPhone)
 
 on:
   workflow_dispatch:
+    inputs:
+      validate_only:
+        description: "Somente validar o build iOS (sem IPA e sem artefato)"
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [main, master]
 
@@ -52,6 +58,7 @@ jobs:
           xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$PWD/build/App.xcarchive" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO archive
 
       - name: Montar o arquivo .ipa
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.validate_only }}
         run: |
           set -e
           mkdir -p build/Payload
@@ -61,6 +68,7 @@ jobs:
           ls -la paginas.ipa
 
       - name: Guardar o IPA para download
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.validate_only }}
         uses: actions/upload-artifact@v4
         with:
           name: paginas-ipa

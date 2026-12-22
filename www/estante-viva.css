@@ -143,3 +143,8 @@ body{padding-bottom:max(28px,env(safe-area-inset-bottom))}
 }
 @media(max-width:710px){.ep-room-actions .btn{min-height:44px}.ep-room-actions{flex-wrap:wrap}}
 .ep-sr-only,.ep-calendar .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* The iOS snapshot predates the shared outline icon reset from web. */
+.ep-masthead svg.icon,.ep-widget-toolbar svg.icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ep-month{text-transform:none}
+.ep-month::first-letter{text-transform:uppercase}
