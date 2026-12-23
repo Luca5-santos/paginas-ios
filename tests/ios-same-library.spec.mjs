@@ -40,7 +40,52 @@ window.supabase={createClient:()=>({from:query,auth:{
 }})};
 })();
 `;
-async function checkPhone(width,height,top,bottom){
+async function geometry(p,width,height,cutout,stage){
+ const horizontal=width>height;
+ const edges=cutout?(horizontal?[0,cutout,21,cutout]:[cutout,0,34,0]):[0,0,0,0];
+ await p.setViewportSize({width,height});
+ await p.evaluate(async edges=>{
+  const root=document.documentElement;
+  ['top','right','bottom','left'].forEach((side,i)=>root.style.setProperty('--ca-'+side,edges[i]+'px'));
+  await document.fonts.ready;
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ },edges);
+ const failures=await p.evaluate(({stage,edges,width,height})=>{
+  const [t,r,b,l]=edges,issues=[],q=s=>document.querySelector(s);
+  function check(ok,why){if(!ok)issues.push(why)}
+  check(innerWidth===width && Math.abs(visualViewport.scale-1)<.01,'viewport '+innerWidth+' '+visualViewport.scale);
+  const modal=stage==='modal',login=stage==='login';
+  for(const el of [document.documentElement,document.body,q(login?'#readerGate':modal?'#sheet':'#readerApp>main')]){
+   check(el.scrollWidth<=el.clientWidth+1,el.tagName+' '+el.scrollWidth+'/'+el.clientWidth);
+  }
+  const box=s=>q(s).getBoundingClientRect();
+  if(!login&&!modal){
+   const h=box('#readerApp .ep-top'),n=box('#readerApp .nav'),m=box('#readerApp>main');
+   check(h.top>=t-1 && h.bottom<=m.top+1 && m.bottom<=n.top+1 && m.height>80,'app bounds '+[h.top,h.bottom,m.top,m.bottom,n.top]);
+   check(Math.abs(n.bottom-height)<=1 && n.height-b<=56,'nav '+[n.bottom,n.height]);
+   check(document.documentElement.scrollHeight<=height+1,'document height '+document.documentElement.scrollHeight);
+  }
+  if(modal){const s=box('#sheet');check(s.top>=t-1&&s.bottom<=height-b+1,'modal '+[s.top,s.bottom])}
+  const area=login?'#readerGate':modal?'#sheet':stage==='home'?'#epContinue':'#estante';
+  const controls=[...q(area).querySelectorAll('input,textarea,select,button')];
+  if(!login&&!modal)controls.push(...document.querySelectorAll('.ep-masthead button'));
+  for(const el of controls){
+   const d=el.getBoundingClientRect(),id=el.id||el.name||el.className;
+   if(!d.width||!d.height||el.closest('[hidden]'))continue;
+   check(d.left>=l-1&&d.right<=width-r+1,id+' x '+[d.left,d.right]);
+   if(login)check(d.top>=t-1&&d.bottom<=document.documentElement.scrollHeight-b+1,id+' login y '+[d.top,d.bottom]);
+   if(el.closest('.nav'))check(d.height>=43&&d.width>=43&&el.scrollWidth<=el.clientWidth+1,id+' nav '+[d.width,d.height,el.scrollWidth]);
+   if(el.closest('.ep-masthead')||el.matches('.close')){
+    check(d.top>=t-1&&d.bottom<=height-b+1,id+' y '+[d.top,d.bottom]);
+   }
+   if(el.matches('input:not([type=checkbox],[type=color],[type=range],[type=radio]),textarea,select'))
+    check(parseFloat(getComputedStyle(el).fontSize)>=16,id+' autozoom');
+  }
+  return issues;
+ },{stage,edges,width,height});
+ assert.deepEqual(failures,[],name+' '+width+'x'+height+' '+cutout+' '+stage+' '+failures.join(', '));
+}
+async function checkPhone(width,height,top,bottom,matrix=false){
  const context=await browser.newContext({
   viewport:{width,height},isMobile:true,hasTouch:true,
   userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
@@ -59,10 +104,22 @@ async function checkPhone(width,height,top,bottom){
   return r.continue();
  });
  await context.addInitScript(()=>{
+  window.Capacitor={isNativePlatform:()=>true,getPlatform:()=>'ios',Plugins:{}};
   if(!localStorage.getItem('entrepaginas_v5'))localStorage.setItem('entrepaginas_v5',JSON.stringify({books:[{id:42,title:'Estante antiga não importada',status:'lendo'}],shelves:[],log:[]}));
  });
  const p=await context.newPage(),errors=[];p.on('pageerror',e=>errors.push(String(e)));
+ if(matrix)await p.emulateMedia({reducedMotion:'reduce'});
  await p.goto(base);
+ const sweep=async stage=>{
+  for(const [w,h,inset] of [[320,568,20],[375,812,44],[390,844,47],[414,896,44],[430,932,59]]){
+   for(const cut of [0,inset]){
+    await geometry(p,w,h,cut,stage);
+    await geometry(p,h,w,cut,stage);
+   }
+  }
+  await geometry(p,390,844,47,stage);
+  console.log('PASS '+name+' '+stage+' 5 widths x 2 orientations x 2 inset profiles');
+ };
  await p.getByRole('button',{name:'Entrar',exact:true}).waitFor();
  await p.getByRole('button',{name:'Exportar estante antiga deste aparelho'}).waitFor();
  const legacy=await p.evaluate(()=>localStorage.getItem('entrepaginas_v5'));
@@ -79,6 +136,54 @@ async function checkPhone(width,height,top,bottom){
   await current.getByText(Math.round(pages/2)+'%',{exact:true}).waitFor();
  };
  const cloud=()=>p.evaluate(()=>window.epTest.read());
+ if(matrix){
+  await sweep('login');
+  await p.evaluate(()=>{
+   const db=window.epTest.read();
+   Object.assign(db.rows.a.payload.books[0],{pages:158,readPages:61});
+   window.epTest.write(db);
+  });
+  await login('a');await book('Exclusivo de A').waitFor();
+  const progress=current.getByText('Página 61 de 158',{exact:true});
+  await progress.waitFor();
+  await sweep('home');
+  await p.locator('#readerApp>main').evaluate(el=>el.scrollTop=el.scrollHeight);
+  assert.ok(await p.locator('#readerApp>main').evaluate(el=>el.scrollTop>0));
+  await p.locator('#readerApp>main').evaluate(el=>el.scrollTop=0);
+  await current.getByRole('button',{name:'Registrar leitura',exact:true}).click();
+  await p.locator('#progForm').waitFor();
+  await sweep('modal');
+  await p.locator('input[name=q_pages]').focus();
+  await p.evaluate(()=>{
+   for(const [key,value] of Object.entries({height:405,offsetTop:50}))
+    Object.defineProperty(visualViewport,key,{configurable:true,value});
+   visualViewport.dispatchEvent(new Event('resize'));
+  });
+  const sheet=await p.locator('#sheet').boundingBox();
+  assert.ok(sheet.y>=50 && sheet.y+sheet.height<=455);
+  await p.evaluate(()=>{
+   delete visualViewport.height;delete visualViewport.offsetTop;
+   visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await p.evaluate(()=>{
+   Object.defineProperty(visualViewport,'scale',{configurable:true,value:1.7});
+   Object.defineProperty(visualViewport,'height',{configurable:true,value:400});
+   visualViewport.dispatchEvent(new Event('resize'));
+  });
+  assert.equal(await p.evaluate(()=>document.documentElement.style.getPropertyValue('--ca-height')),'');
+  await p.evaluate(()=>{
+   delete visualViewport.scale;delete visualViewport.height;
+   visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await p.locator('#sheet .close').click();
+  await p.locator('.nav [data-page=estante]').click();
+  await p.locator('#estante').waitFor();await sweep('estante');
+  await p.locator('.nav [data-page=home]').click();await progress.waitFor();
+  assert.equal((await cloud()).writes.length,0);
+  assert.equal(await p.evaluate(()=>localStorage.getItem('entrepaginas_v5')),legacy);
+  assert.deepEqual(errors,[]);
+  await context.close();return;
+ }
  await p.evaluate(()=>window.epTest.pause=true);await login('a');
  await p.getByRole('heading',{name:'Sua estante da nuvem',exact:true}).waitFor();
  assert.equal(await p.locator('#readerApp').isVisible(),false);
@@ -154,6 +259,7 @@ async function checkPhone(width,height,top,bottom){
  await context.close();
 }
 try{
+ await checkPhone(390,844,0,0,true);
  await checkPhone(320,568,0,0);
  await checkPhone(390,844,47,34);
 }finally{await browser.close();}
