@@ -182,6 +182,8 @@
      }
      if ($('modal').classList.contains('open')) closeModal();
      load();
+     // Reset the previous Mural snapshot before the first render of a new session.
+     window.readerSocial?.connect(client,next);
      showPage('home');
      renderAll();
      syncNative();
@@ -190,7 +192,7 @@
      loginForm.reset();
      loginMessage.textContent = '';
      paint(next ? 'Conectando sua conta…' : 'Conta');
-     window.scrollTo(0,0);window.readerSocial?.connect(client,next);
+     window.scrollTo(0,0);
    }
    allowLogin(true);
    queue();

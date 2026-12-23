@@ -40,19 +40,86 @@ window.supabase={createClient:()=>({from:query,auth:{
 }})};
 })();
 `;
-try{
- const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:'America/Sao_Paulo',serviceWorkers:'block'});
- await context.route('**/*',r=>{
+async function geometry(p,width,height,cutout,stage){
+ const horizontal=width>height;
+ const edges=cutout?(horizontal?[0,cutout,21,cutout]:[cutout,0,34,0]):[0,0,0,0];
+ await p.setViewportSize({width,height});
+ await p.evaluate(async edges=>{
+  const root=document.documentElement;
+  ['top','right','bottom','left'].forEach((side,i)=>root.style.setProperty('--ca-'+side,edges[i]+'px'));
+  await document.fonts.ready;
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ },edges);
+ const failures=await p.evaluate(({stage,edges,width,height})=>{
+  const [t,r,b,l]=edges,issues=[],q=s=>document.querySelector(s);
+  function check(ok,why){if(!ok)issues.push(why)}
+  check(innerWidth===width && Math.abs(visualViewport.scale-1)<.01,'viewport '+innerWidth+' '+visualViewport.scale);
+  const modal=stage==='modal',login=stage==='login';
+  for(const el of [document.documentElement,document.body,q(login?'#readerGate':modal?'#sheet':'#readerApp>main')]){
+   check(el.scrollWidth<=el.clientWidth+1,el.tagName+' '+el.scrollWidth+'/'+el.clientWidth);
+  }
+  const box=s=>q(s).getBoundingClientRect();
+  if(!login&&!modal){
+   const h=box('#readerApp .ep-top'),n=box('#readerApp .nav'),m=box('#readerApp>main');
+   check(h.top>=t-1 && h.bottom<=m.top+1 && m.bottom<=n.top+1 && m.height>80,'app bounds '+[h.top,h.bottom,m.top,m.bottom,n.top]);
+   check(Math.abs(n.bottom-height)<=1 && n.height-b<=56,'nav '+[n.bottom,n.height]);
+   check(document.documentElement.scrollHeight<=height+1,'document height '+document.documentElement.scrollHeight);
+  }
+  if(modal){const s=box('#sheet');check(s.top>=t-1&&s.bottom<=height-b+1,'modal '+[s.top,s.bottom])}
+  const area=login?'#readerGate':modal?'#sheet':stage==='home'?'#epContinue':'#estante';
+  const controls=[...q(area).querySelectorAll('input,textarea,select,button')];
+  if(!login&&!modal)controls.push(...document.querySelectorAll('.ep-masthead button'));
+  for(const el of controls){
+   const d=el.getBoundingClientRect(),id=el.id||el.name||el.className;
+   if(!d.width||!d.height||el.closest('[hidden]'))continue;
+   check(d.left>=l-1&&d.right<=width-r+1,id+' x '+[d.left,d.right]);
+   if(login)check(d.top>=t-1&&d.bottom<=document.documentElement.scrollHeight-b+1,id+' login y '+[d.top,d.bottom]);
+   if(el.closest('.nav'))check(d.height>=43&&d.width>=43&&el.scrollWidth<=el.clientWidth+1,id+' nav '+[d.width,d.height,el.scrollWidth]);
+   if(el.closest('.ep-masthead')||el.matches('.close')){
+    check(d.top>=t-1&&d.bottom<=height-b+1,id+' y '+[d.top,d.bottom]);
+   }
+   if(el.matches('input:not([type=checkbox],[type=color],[type=range],[type=radio]),textarea,select'))
+    check(parseFloat(getComputedStyle(el).fontSize)>=16,id+' autozoom');
+  }
+  return issues;
+ },{stage,edges,width,height});
+ assert.deepEqual(failures,[],name+' '+width+'x'+height+' '+cutout+' '+stage+' '+failures.join(', '));
+}
+async function checkPhone(width,height,top,bottom,matrix=false){
+ const context=await browser.newContext({
+  viewport:{width,height},isMobile:true,hasTouch:true,
+  userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+  timezoneId:'America/Sao_Paulo',serviceWorkers:'block'});
+ await context.route('**/*',async r=>{
   const u=r.request().url();
   if(!u.startsWith(base+'/'))return r.abort();
   if(u.endsWith('/vendor/supabase-2.49.4.js'))return r.fulfill({body:fixture,contentType:'application/javascript'});
+  // Desktop engines expose zero insets. Exercise the actual stylesheet with a simulated notch.
+  if(bottom&&new URL(u).pathname.endsWith('/caderno.css')){
+   const response=await r.fetch();
+   const body=(await response.text()).replace(/env\(safe-area-inset-(top|bottom)(?:,[^)]*)?\)/g,
+    (_,side)=>(side==='top'?top:bottom)+'px');
+   return r.fulfill({response,body});
+  }
   return r.continue();
  });
  await context.addInitScript(()=>{
+  window.Capacitor={isNativePlatform:()=>true,getPlatform:()=>'ios',Plugins:{}};
   if(!localStorage.getItem('entrepaginas_v5'))localStorage.setItem('entrepaginas_v5',JSON.stringify({books:[{id:42,title:'Estante antiga não importada',status:'lendo'}],shelves:[],log:[]}));
  });
  const p=await context.newPage(),errors=[];p.on('pageerror',e=>errors.push(String(e)));
+ if(matrix)await p.emulateMedia({reducedMotion:'reduce'});
  await p.goto(base);
+ const sweep=async stage=>{
+  for(const [w,h,inset] of [[320,568,20],[375,812,44],[390,844,47],[414,896,44],[430,932,59]]){
+   for(const cut of [0,inset]){
+    await geometry(p,w,h,cut,stage);
+    await geometry(p,h,w,cut,stage);
+   }
+  }
+  await geometry(p,390,844,47,stage);
+  console.log('PASS '+name+' '+stage+' 5 widths x 2 orientations x 2 inset profiles');
+ };
  await p.getByRole('button',{name:'Entrar',exact:true}).waitFor();
  await p.getByRole('button',{name:'Exportar estante antiga deste aparelho'}).waitFor();
  const legacy=await p.evaluate(()=>localStorage.getItem('entrepaginas_v5'));
@@ -61,8 +128,62 @@ try{
   await p.getByLabel('Senha',{exact:true}).fill('senha-de-teste');
   await p.getByRole('button',{name:'Entrar',exact:true}).click();
  };
- const book=title=>p.locator('#epNookShelf').getByRole('button',{name:title,exact:true});
+ const current=p.locator('#epContinue');
+ const book=title=>current.getByRole('button',{name:'Abrir '+title,exact:true});
+ const heading=p.getByRole('heading',{name:'Caderno de leitura',exact:true});
+ const position=async pages=>{
+  await current.getByText('Página '+pages+' de 200',{exact:true}).waitFor();
+  await current.getByText(Math.round(pages/2)+'%',{exact:true}).waitFor();
+ };
  const cloud=()=>p.evaluate(()=>window.epTest.read());
+ if(matrix){
+  await sweep('login');
+  await p.evaluate(()=>{
+   const db=window.epTest.read();
+   Object.assign(db.rows.a.payload.books[0],{pages:158,readPages:61});
+   window.epTest.write(db);
+  });
+  await login('a');await book('Exclusivo de A').waitFor();
+  const progress=current.getByText('Página 61 de 158',{exact:true});
+  await progress.waitFor();
+  await sweep('home');
+  await p.locator('#readerApp>main').evaluate(el=>el.scrollTop=el.scrollHeight);
+  assert.ok(await p.locator('#readerApp>main').evaluate(el=>el.scrollTop>0));
+  await p.locator('#readerApp>main').evaluate(el=>el.scrollTop=0);
+  await current.getByRole('button',{name:'Registrar leitura',exact:true}).click();
+  await p.locator('#progForm').waitFor();
+  await sweep('modal');
+  await p.locator('input[name=q_pages]').focus();
+  await p.evaluate(()=>{
+   for(const [key,value] of Object.entries({height:405,offsetTop:50}))
+    Object.defineProperty(visualViewport,key,{configurable:true,value});
+   visualViewport.dispatchEvent(new Event('resize'));
+  });
+  const sheet=await p.locator('#sheet').boundingBox();
+  assert.ok(sheet.y>=50 && sheet.y+sheet.height<=455);
+  await p.evaluate(()=>{
+   delete visualViewport.height;delete visualViewport.offsetTop;
+   visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await p.evaluate(()=>{
+   Object.defineProperty(visualViewport,'scale',{configurable:true,value:1.7});
+   Object.defineProperty(visualViewport,'height',{configurable:true,value:400});
+   visualViewport.dispatchEvent(new Event('resize'));
+  });
+  assert.equal(await p.evaluate(()=>document.documentElement.style.getPropertyValue('--ca-height')),'');
+  await p.evaluate(()=>{
+   delete visualViewport.scale;delete visualViewport.height;
+   visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await p.locator('#sheet .close').click();
+  await p.locator('.nav [data-page=estante]').click();
+  await p.locator('#estante').waitFor();await sweep('estante');
+  await p.locator('.nav [data-page=home]').click();await progress.waitFor();
+  assert.equal((await cloud()).writes.length,0);
+  assert.equal(await p.evaluate(()=>localStorage.getItem('entrepaginas_v5')),legacy);
+  assert.deepEqual(errors,[]);
+  await context.close();return;
+ }
  await p.evaluate(()=>window.epTest.pause=true);await login('a');
  await p.getByRole('heading',{name:'Sua estante da nuvem',exact:true}).waitFor();
  assert.equal(await p.locator('#readerApp').isVisible(),false);
@@ -70,6 +191,27 @@ try{
  await p.waitForFunction(()=>window.epTest.pending.length>0);
  await p.evaluate(()=>{window.epTest.pause=false;window.epTest.release()});
  await book('Exclusivo de A').waitFor();
+ await heading.waitFor();
+ await position(12);
+ const layout=await p.evaluate(()=>{
+  const nav=document.querySelector('#readerApp .nav'),rect=nav.getBoundingClientRect();
+  return {
+   viewport:innerWidth,screenBottom:innerHeight,navBottom:rect.bottom,navTop:rect.top,
+   fixed:getComputedStyle(nav).position,
+   headerTop:document.querySelector('#readerApp .ep-top').getBoundingClientRect().top,
+   mainBottom:document.querySelector('#readerApp>main').getBoundingClientRect().bottom,
+   buttons:[...nav.querySelectorAll('button')].map(el=>el.getBoundingClientRect().toJSON())
+  };
+ });
+ assert.equal(layout.viewport,width);
+ assert.equal(layout.fixed,'fixed');
+ assert.ok(Math.abs(layout.navBottom-layout.screenBottom)<=1);
+ assert.ok(layout.headerTop>=top && layout.mainBottom<=layout.navTop+1);
+ assert.equal(layout.buttons.length,6);
+ for(const b of layout.buttons){
+  assert.ok(b.width>0 && b.height>0 && b.left>=-1 && b.right<=width+1);
+  assert.ok(b.top>=layout.navTop-1 && b.bottom<=layout.screenBottom-bottom+1);
+ }
  assert.equal(await book('Estante antiga não importada').count(),0);
  assert.equal((await cloud()).writes.length,0);
  await p.reload();await book('Exclusivo de A').waitFor();
@@ -87,9 +229,10 @@ try{
  assert.equal(await p.evaluate(()=>localStorage.getItem('entrepaginas_v5')),legacy);
  assert.equal((await cloud()).writes.length,0);
  const progress=async amount=>{
-  await p.getByRole('button',{name:'Registrar leitura',exact:true}).click();
+  await current.getByRole('button',{name:'Registrar leitura',exact:true}).click();
   await p.locator('input[name=q_pages]').fill(String(amount));
-  await p.locator('#progForm').getByRole('button',{name:/Registrar/}).click();
+  await p.locator('#progForm').getByRole('button',{name:'Registrar',exact:true}).click();
+  await position(amount);
  };
  await progress(22);
  await p.waitForFunction(()=>window.epTest.read().rows.b.payload.books[0].readPages===22);
@@ -107,11 +250,16 @@ try{
  assert.equal((await cloud()).rows.b.payload.books[0].readPages,27);
  // A truly new account with no row can view blank only after GET; no sample insert.
  await p.locator('#readerSignOut').click();await login('c');
- await p.getByRole('heading',{name:'Seu cantinho',exact:true}).waitFor();
+ await heading.waitFor();
  assert.equal(await p.locator('#epContinue').getByText('Nenhuma leitura em andamento.',{exact:true}).count(),1);
  assert.equal((await cloud()).writes.length,beforeConflict);
  assert.equal((await cloud()).reads.includes('c'),true);
  assert.deepEqual(errors,[]);
- console.log('PASS '+name+' at 390px: remote-before-edit and no blank/demo upsert, legacy intact, reader A reload/offline, sign-out, B isolation + edits/conflict, C empty stays read-only.');
+ console.log('PASS '+name+' at '+width+'px: remote-before-edit and no blank/demo upsert, legacy intact, reader A reload/offline, sign-out, B isolation + edits/conflict, C empty stays read-only.');
  await context.close();
+}
+try{
+ await checkPhone(390,844,0,0,true);
+ await checkPhone(320,568,0,0);
+ await checkPhone(390,844,47,34);
 }finally{await browser.close();}
